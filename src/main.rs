@@ -85,19 +85,21 @@ async fn main() {
         .with_secure(false)
         .with_expiry(Expiry::OnInactivity(Duration::seconds(10)));
 
-    let app = Router::new().route("/", get(handler));
-
     // run it
     let listener = tokio::net::TcpListener::bind("127.0.0.1:3000")
         .await
         .unwrap();
     println!("listening on {}", listener.local_addr().unwrap());
 
-    let _ = axum::serve(listener, app.into_make_service())
+    let _ = axum::serve(listener, create_app())
         .with_graceful_shutdown(shutdown_signal(deletion_task.abort_handle()))
         .await;
 
     deletion_task.await;
+}
+
+fn create_app() -> Router {
+    Router::new().route("/", get(handler))
 }
 
 /* Abort the session deletion task */
@@ -123,4 +125,49 @@ async fn shutdown_signal(deletion_task_abort_handle: AbortHandle) {
 
 async fn handler() -> Html<&'static str> {
     Html("<h1>Hello, World!</h1>")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::{
+        body::Body,
+        extract::connect_info::MockConnectInfo,
+        http::{self, Request, StatusCode},
+    };
+    use http_body_util::BodyExt; // for `collect`
+    //use serde_json::{Value, json};
+
+    use tower::ServiceExt; // for `call`, `oneshot`, and `ready`
+
+    #[tokio::test]
+    async fn hello_world() {
+        let app = create_app();
+
+        // `Router` implements `tower::Service<Request<Body>>` so we can
+        // call it like any tower service, no need to run an HTTP server.
+        let response = app
+            .oneshot(Request::get("/").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+
+        assert_eq!(response.status(), StatusCode::OK);
+
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        assert_eq!(&body[..], b"<h1>Hello, World!</h1>");
+    }
+
+    #[tokio::test]
+    async fn not_found() {
+        let app = create_app();
+
+        let response = app
+            .oneshot(Request::get("/does-not-exist").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        assert!(body.is_empty());
+    }
 }
