@@ -5,6 +5,7 @@ use time::Duration;
 use tokio::{signal, task::AbortHandle};
 use tower_sessions::{ExpiredDeletion, Expiry, Session, SessionManagerLayer};
 use tower_sessions_sqlx_store::{PostgresStore, sqlx::PgPool};
+use tracing::{Level, event, instrument};
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
 #[derive(Deserialize)]
@@ -56,6 +57,8 @@ async fn main() {
         .with(tracing_subscriber::fmt::layer())
         .init();
 
+    event!(Level::INFO, "Starting Calliopsis server");
+
     /* Get instance settings from config.toml */
     let config: Config = {
         /* The app can't run without this info, so may as well leave the errors as expects */
@@ -64,7 +67,7 @@ async fn main() {
     };
 
     /* Set up Postgres sessions */
-
+    event!(Level::INFO, "Connecting to database");
     let db_url = &config.database.connection_string();
     let pool = PgPool::connect(db_url)
         .await
@@ -91,6 +94,7 @@ async fn main() {
         .unwrap();
     println!("listening on {}", listener.local_addr().unwrap());
 
+    event!(Level::INFO, "Creating application");
     let _ = axum::serve(listener, create_app())
         .with_graceful_shutdown(shutdown_signal(deletion_task.abort_handle()))
         .await;
@@ -132,8 +136,7 @@ mod tests {
     use super::*;
     use axum::{
         body::Body,
-        extract::connect_info::MockConnectInfo,
-        http::{self, Request, StatusCode},
+        http::{Request, StatusCode},
     };
     use http_body_util::BodyExt; // for `collect`
     //use serde_json::{Value, json};
