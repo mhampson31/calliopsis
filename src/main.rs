@@ -50,7 +50,7 @@ async fn main() {
     tracing_subscriber::registry()
         .with(
             tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| format!("{}=debug", env!("CARGO_CRATE_NAME")).into()),
+                .unwrap_or_else(|_| "calliopsis=debug".into()),
         )
         .with(tracing_subscriber::fmt::layer())
         .init();
@@ -65,7 +65,6 @@ async fn main() {
     /* Set up Postgres sessions */
 
     let db_url = &config.database.connection_string();
-    println!("{}", db_url);
     let pool = PgPool::connect(db_url).await.unwrap();
     let session_store = PostgresStore::new(pool);
     session_store.migrate().await.unwrap();
