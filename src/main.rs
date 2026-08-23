@@ -1,8 +1,8 @@
 use axum::{Router, response::Html, routing::get};
 use serde::Deserialize;
 use std::fs;
-use toml::Table;
-use tower_sessions::{Expiry, Session, SessionManagerLayer, session_store::ExpiredDeletion};
+use time::Duration;
+use tower_sessions::{ExpiredDeletion, Expiry, Session, SessionManagerLayer};
 use tower_sessions_sqlx_store::{PostgresStore, sqlx::PgPool};
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
@@ -65,9 +65,22 @@ async fn main() {
     /* Set up Postgres sessions */
 
     let db_url = &config.database.connection_string();
-    let pool = PgPool::connect(db_url).await.unwrap();
+    let pool = PgPool::connect(db_url)
+        .await
+        .expect("Could not connect to Postgres");
     let session_store = PostgresStore::new(pool);
     session_store.migrate().await.unwrap();
+
+    /* Clean out expired sessions */
+    let deletion_task = tokio::task::spawn(
+        session_store
+            .clone()
+            .continuously_delete_expired(tokio::time::Duration::from_secs(60)),
+    );
+
+    let session_layer = SessionManagerLayer::new(session_store)
+        .with_secure(false)
+        .with_expiry(Expiry::OnInactivity(Duration::seconds(10)));
 
     let app = Router::new().route("/", get(handler));
 
