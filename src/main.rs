@@ -2,6 +2,7 @@ use axum::{Router, response::Html, routing::get};
 use serde::Deserialize;
 use std::fs;
 use time::Duration;
+use tokio::{signal, task::AbortHandle};
 use tower_sessions::{ExpiredDeletion, Expiry, Session, SessionManagerLayer};
 use tower_sessions_sqlx_store::{PostgresStore, sqlx::PgPool};
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
@@ -71,7 +72,9 @@ async fn main() {
     let session_store = PostgresStore::new(pool);
     session_store.migrate().await.unwrap();
 
-    /* Clean out expired sessions */
+    /* Clean out expired sessions\
+     * This and the shutdown signal handling below are taken from the tower-session-stores examples
+     */
     let deletion_task = tokio::task::spawn(
         session_store
             .clone()
@@ -89,7 +92,33 @@ async fn main() {
         .await
         .unwrap();
     println!("listening on {}", listener.local_addr().unwrap());
-    let _ = axum::serve(listener, app).await;
+
+    let _ = axum::serve(listener, app.into_make_service())
+        .with_graceful_shutdown(shutdown_signal(deletion_task.abort_handle()))
+        .await;
+
+    deletion_task.await;
+}
+
+/* Abort the session deletion task */
+async fn shutdown_signal(deletion_task_abort_handle: AbortHandle) {
+    let ctrl_c = async {
+        signal::ctrl_c()
+            .await
+            .expect("failed to install Ctrl+C handler");
+    };
+
+    let terminate = async {
+        signal::unix::signal(signal::unix::SignalKind::terminate())
+            .expect("failed to install signal handler")
+            .recv()
+            .await;
+    };
+
+    tokio::select! {
+        _ = ctrl_c => { deletion_task_abort_handle.abort() },
+        _ = terminate => { deletion_task_abort_handle.abort() },
+    }
 }
 
 async fn handler() -> Html<&'static str> {
